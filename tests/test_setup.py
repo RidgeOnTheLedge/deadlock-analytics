@@ -1,9 +1,9 @@
 import duckdb
-import polars
+import pandas
 import sklearn
 
 
 def test_required_packages_import() -> None:
-    assert polars.__version__
+    assert pandas.__version__
     assert sklearn.__version__
     assert duckdb.__version__
