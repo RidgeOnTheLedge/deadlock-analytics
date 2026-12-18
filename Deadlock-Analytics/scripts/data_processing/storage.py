@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +9,7 @@ import pyarrow as pa
 def log_storage(project_root, raw_json):
     log_path = project_root / "data" / "raw" / "raw_data.log"
 
-    stored_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    stored_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     record_count = len(raw_json)
 
     with log_path.open("a", encoding="utf-8") as log_file:

@@ -1,19 +1,23 @@
-from storage import store_json, store_to_parquet
 from api import fetch_matches
+from storage import store_json, store_to_parquet
 from transformations import (
     bronze_matches,
     bronze_players,
+    bronze_stats,
+    silver_items,
     silver_matches,
     silver_players,
-    silver_items,
-    bronze_stats,
 )
 
 
 def run_pipeline(match_count: int = 10, hero_id=None) -> None:
-    hero_desc = f"for hero ID {hero_id}" if hero_id is not None else "for all heroes"
+    hero_desc = (
+        f"for hero ID {hero_id}" if hero_id is not None else "for all heroes"
+    )
 
-    print(f"Pulling {match_count} games {hero_desc} as a JSON file from https://deadlock-api.com...")
+    print(
+        f"Pulling {match_count} games {hero_desc} as a JSON file from https://deadlock-api.com..."
+    )
 
     matches_json = fetch_matches(match_count, hero_id)
 

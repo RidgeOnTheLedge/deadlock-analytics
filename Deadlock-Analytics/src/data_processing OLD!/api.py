@@ -1,6 +1,7 @@
 import requests
 
-url = 'https://api.deadlock-api.com/v1/matches/metadata'
+url = "https://api.deadlock-api.com/v1/matches/metadata"
+
 
 def fetch_matches(match_count, hero_id=None):
     params = {

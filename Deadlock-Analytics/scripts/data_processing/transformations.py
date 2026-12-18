@@ -1,5 +1,5 @@
-import requests, json
 import pandas as pd
+import requests
 
 
 def bronze_matches(raw_matches):

@@ -1,54 +1,155 @@
+from datetime import datetime, timedelta, timezone
+
 import duckdb
-import pandas as pd
 
-con = duckdb.connect()
+from schemas import ARRAY_TABLES, SCHEMAS
 
-con.sql("""
-    INSTALL ducklake; LOAD ducklake;
-    INSTALL httpfs; LOAD httpfs;
-    INSTALL postgres; LOAD postgres;
-    ATTACH 'dbname=postgres@localhost user=postgres@localhost password=postgres host=localhost port=5432' AS pg_db (TYPE postgres);
-    ATTACH 'ducklake:https://data.deadlock-api.com/v1/catalog.ducklake' AS lake (
+# Settings
+# Issue: I can only go back 36 hours and I don't understand why lol.
+# HOURS_BACK: How many hours of game data do you want from now
+HOURS_BACK = 8
+CHUNK_HOURS = 1  # lower this if a chunk uses too much memory
+RESET = (
+    True # set True once to drop the 7 pg tables, since the columns changed
+)
+
+
+
+
+def setup_database(con: duckdb.DuckDBPyConnection) -> None:
+    """Set up the database nothing else to it.
+
+    :param con:
+    :return: None
+    """
+    (
+        con.sql("""
+        INSTALL httpfs;
+        LOAD httpfs;
+        INSTALL ducklake; 
+        LOAD ducklake;
+        INSTALL postgres;
+        LOAD postgres;
+
+       ATTACH 'ducklake:https://data.deadlock-api.com/v1/catalog.ducklake'
+       AS lake (
         READ_ONLY,
         DATA_PATH 'https://data.deadlock-api.com/v1/',
-        OVERRIDE_DATA_PATH true
+        OVERRIDE_DATA_PATH TRUE
     );
-""")
+        ATTACH
+        'dbname=postgres user=postgres
+        password=postgres host=localhost port=5432'
+            AS pg (TYPE postgres);
+    """)
+    )
 
-print(con.sql("""
-    SELECT min(start_time), max(start_time), count(*)
-    FROM lake.match_player
-    WHERE start_time >= TIMESTAMP '2026-11-29 00:00:00'
-""").df())
+def create_table(con: duckdb.DuckDBPyConnection, table_name, cols) -> None:
+    column_definitions = []
 
-silver_matches_df = con.sql("""
-    SELECT DISTINCT 
-        match_id,
-        start_time,
-        winning_team,
-        duration_s,
-        match_outcome,
-        average_badge,
-        rewards_eligible
-        -- , banned_hero_ids
-    FROM lake.match_player
-    WHERE start_time >= TIMESTAMP '2026-11-29 20:00:00'
-    ORDER BY match_id DESC
-    LIMIT 100
-""").df()
+    for col_name, col_type in cols.items():
+        column_definitions.append(f'"{col_name}" {col_type}')
 
-# 1. Print the total number of rows and columns
-print(f"Rows returned: {len(silver_matches_df)}")
+    table_body = ",\n ".join(column_definitions)
+    con.sql(f"""
+        CREATE TABLE IF NOT EXISTS pg.{table_name} (
+            {table_body}
+        )
+    """)
 
-# 2. Print the first 10 rows as a clean text table (avoids "..." truncation)
-print(silver_matches_df.head(10).to_string())
+def lake_cols(con, prefix: str) -> dict[str, str]:
+    """Find all columns matching a prefix (e.g., 'stats')
+    and map them to Postgres types."""
+    query = f"""
+        SELECT column_name, column_type
+        FROM (DESCRIBE lake.match_player)
+        WHERE column_name LIKE '{prefix}.%'
+    """
+    rows = con.sql(query).fetchall()
 
-# columns = [
-#     "match_id",
-#     "start_time",
-#     "winning_team",
-#     "duration_s",
-#     "match_outcome",
-#     "average_badge",
-#     "rewards_eligible"
-# ]  # possibly add "banned_hero_ids"
+    columns = {}
+    for full_name, duck_type in rows:
+        # Strip the prefix: 'stats.kills' -> 'kills'
+        _, short_name = full_name.split(".", maxsplit=1)
+
+        # Map text/enum types to VARCHAR, and everything else to BIGINT
+        is_text = "ENUM" in duck_type or "VARCHAR" in duck_type
+        pg_type = "VARCHAR" if is_text else "BIGINT"
+
+        columns[short_name] = pg_type
+
+    return columns
+
+
+def select_list(table_name, cols):
+    prefix, plain = ARRAY_TABLES.get(table_name, (None, set(cols)))
+    parts = []
+    for col in cols:
+        if col in plain:
+            parts.append(f'src."{col}"')
+        else:
+            parts.append(f'UNNEST(src."{prefix}.{col}") AS "{col}"')
+    return ", ".join(parts)
+
+def query_data(con, table_name, cols, start, end) -> None:
+    src_cols = select_list(table_name, cols)
+    distinct = "" if table_name in ARRAY_TABLES else "DISTINCT "
+
+    con.sql(f"""
+        INSERT INTO pg.{table_name}
+        SELECT {distinct}{src_cols}
+        FROM lake.match_player src
+        WHERE src.start_time >= TIMESTAMP '{start:%Y-%m-%d %H:%M:%S}'
+            AND src.start_time < TIMESTAMP '{end:%Y-%m-%d %H:%M:%S}'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pg.{table_name} dest
+                WHERE dest.match_id = src.match_id
+            )
+            AND src.match_mode = 'Ranked'
+    """)
+
+
+def load_recent(con, table_name, cols) -> None:
+    newest = con.sql("SELECT max(start_time) FROM lake.match_player").fetchall()[0][0]
+    print(f"Newest match in lake: {newest} UTC", flush=True)
+
+    end = newest + timedelta(seconds=1)  # end is exclusive
+    start = end - timedelta(hours=HOURS_BACK)
+    while start < end:
+        stop = min(start + timedelta(hours=CHUNK_HOURS), end)
+        print(f"{table_name}: {start} -> {stop}", flush=True)
+        query_data(con, table_name, cols, start, stop)
+        start = stop
+
+
+def preview_table(tb_name: str, con: duckdb.DuckDBPyConnection) -> None:
+    preview = con.sql(f"""
+        SELECT * FROM pg.{tb_name}
+        LIMIT 5
+    """)
+    print("Table Preview: ")
+    preview.show()
+
+
+def main() -> None:
+    print("Running SQL Setup", flush=True)
+    con = duckdb.connect()
+    setup_database(con)
+
+    # CAUTION: This code should not be here in latter development!
+    # We do not want to wipe our DB!!!!!!!!!!!!!
+    if RESET:
+        print("Resetting database tables")
+        for table_name, cols in SCHEMAS.items():
+            con.sql(f"DROP TABLE IF EXISTS pg.{table_name};")
+
+    print(f"Creating Tables {SCHEMAS.keys()}", flush=True)
+    for table_name, cols in SCHEMAS.items():
+        create_table(con, table_name, cols)
+        load_recent(con, table_name, cols)
+        preview_table(table_name, con)
+
+
+if __name__ == "__main__":
+    main()
