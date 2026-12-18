@@ -10,11 +10,8 @@ from schemas import ARRAY_TABLES, SCHEMAS
 HOURS_BACK = 8
 CHUNK_HOURS = 1  # lower this if a chunk uses too much memory
 RESET = (
-    True # set True once to drop the 7 pg tables, since the columns changed
+    False # set True once to drop the 7 pg tables, since the columns changed
 )
-
-
-
 
 def setup_database(con: duckdb.DuckDBPyConnection) -> None:
     """Set up the database nothing else to it.
