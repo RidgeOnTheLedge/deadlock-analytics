@@ -11,6 +11,7 @@ SILVER_MATCHES_COLS = {
 }
 
 # Player-level columns
+
 BRONZE_PLAYERS_COLS = {
     "match_id": "BIGINT",
     "account_id": "BIGINT",
@@ -91,5 +92,6 @@ ARRAY_TABLES = {
 SCHEMAS = {
     # "silver_matches": SILVER_MATCHES_COLS,
     # "bronze_players": BRONZE_PLAYERS_COLS,
-    "bronze_stats" : BRONZE_STATS_COLS
+    # "bronze_stats" : BRONZE_STATS_COLS,
+    "my_players" : BRONZE_PLAYERS_COLS
 }

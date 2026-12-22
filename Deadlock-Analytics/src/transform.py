@@ -128,6 +128,46 @@ def preview_table(tb_name: str, con: duckdb.DuckDBPyConnection) -> None:
     print("Table Preview: ")
     preview.show()
 
+MY_ID = 1125942733          # your account_id
+PATCH_START = "2026-12-19" # UTC date of the patch
+
+
+def patch_start_match_id(con) -> int:
+    """A match_id from the first hour of the patch, used to prune files."""
+    lo = con.sql(f"""
+        SELECT min(match_id) FROM lake.match_player
+        WHERE start_time >= TIMESTAMP '{PATCH_START} 00:00:00'
+          AND start_time <  TIMESTAMP '{PATCH_START} 01:00:00'
+    """).fetchall()[0][0]
+    if lo is None:
+        raise RuntimeError("No matches found in that hour; try another hour")
+    return lo
+
+
+def load_my_matches(con, table_name, cols, lo) -> None:
+    src_cols = select_list(table_name, cols)
+    distinct = "" if table_name in ARRAY_TABLES else "DISTINCT "
+
+    con.sql(f"""
+        INSERT INTO pg.{table_name}
+        SELECT {distinct}{src_cols}
+        FROM (
+            SELECT *
+            FROM lake.match_player
+            WHERE account_id = {MY_ID}
+              AND match_id >= {lo}
+            QUALIFY row_number() OVER (
+                PARTITION BY match_id ORDER BY created_at DESC
+            ) = 1
+        ) src
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM pg.{table_name} dest
+            WHERE dest.match_id = src.match_id
+              AND dest.account_id = src.account_id
+        )
+    """)
+
 
 def main() -> None:
     print("Running SQL Setup", flush=True)
@@ -141,10 +181,14 @@ def main() -> None:
         for table_name, cols in SCHEMAS.items():
             con.sql(f"DROP TABLE IF EXISTS pg.{table_name};")
 
+
+    lo = patch_start_match_id(con)
+
     print(f"Creating Tables {SCHEMAS.keys()}", flush=True)
     for table_name, cols in SCHEMAS.items():
         create_table(con, table_name, cols)
-        load_recent(con, table_name, cols)
+        # load_recent(con, table_name, cols)
+        load_my_matches(con, table_name, cols, lo)
         preview_table(table_name, con)
 
 
